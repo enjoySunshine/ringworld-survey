@@ -1,17 +1,37 @@
 import Map, { CreateCallback } from "./map.js";
 import { DIRS } from "../constants.js";
 import RNG from "../rng.js";
+import { mod } from "../util.js";
 
 interface Options {
 	born: number[];
 	survive: number[];
 	topology: 4 | 6 | 8;
+	/** Wrap the map horizontally: column 0 and column width-1 are neighbors. */
+	wrapX: boolean | number;
+	/** Aliases of wrapX */
+	wrap: boolean | number;
+	horizontalWrap: boolean | number;
+	wrapAround: boolean | number;
+	periodic: boolean | number;
+	torus: boolean | number;
 }
 
 interface ConnectionCallback { (from:Point, to:Point): void };
 
 type Point = [number, number];
-type PointMap = {[key:string]: Point}; 
+type PointMap = {[key:string]: Point};
+
+/**
+ * @param value Raw option value (boolean, numeric or object)
+ * @returns true when horizontal wrapping was requested
+ */
+function wantsWrap(value: any): boolean {
+	if (value === true) { return true; }
+	if (typeof value == "number") { return value > 0; }
+	if (value && typeof value == "object") { return true; }
+	return false;
+}
 
 /**
  * @class Cellular automaton map generator
@@ -22,18 +42,26 @@ type PointMap = {[key:string]: Point};
  * @param {int[]} [options.born] List of neighbor counts for a new cell to be born in empty space
  * @param {int[]} [options.survive] List of neighbor counts for an existing  cell to survive
  * @param {int} [options.topology] Topology 4 or 6 or 8
+ * @param {boolean} [options.wrapX] Wrap the map horizontally (east-west is a loop)
  */
 export default class Cellular extends Map {
 	_options: Options;
 	_dirs: number[][];
 	_map: number[][];
+	_wrapX: boolean = false;
 
 	constructor(width: number, height: number, options: Partial<Options> = {}) {
 		super(width, height);
 		this._options = {
 			born: [5, 6, 7, 8],
 			survive: [4, 5, 6, 7, 8],
-			topology: 8
+			topology: 8,
+			wrapX: false,
+			wrap: false,
+			horizontalWrap: false,
+			wrapAround: false,
+			periodic: false,
+			torus: false
 		};
 		this.setOptions(options);
 
@@ -58,9 +86,17 @@ export default class Cellular extends Map {
 	 * Change options.
 	 * @see ROT.Map.Cellular
 	 */
-	setOptions(options: Partial<Options>) { Object.assign(this._options, options); }
+	setOptions(options: Partial<Options>) {
+		Object.assign(this._options, options);
+		this._wrapX = wantsWrap(this._options.wrapX) || wantsWrap(this._options.wrap) ||
+			wantsWrap(this._options.horizontalWrap) || wantsWrap(this._options.wrapAround) ||
+			wantsWrap(this._options.periodic) || wantsWrap(this._options.torus);
+	}
 
-	set(x: number, y: number, value: number) { this._map[x][y] = value; }
+	set(x: number, y: number, value: number) {
+		if (this._wrapX) { x = mod(x, this._width); }
+		this._map[x][y] = value;
+	}
 
 	create(callback?: CreateCallback) {
 		let newMap = this._fillMap(0);
@@ -116,6 +152,7 @@ export default class Cellular extends Map {
 			let x = cx + dir[0];
 			let y = cy + dir[1];
 
+			if (this._wrapX) { x = mod(x, this._width); }
 			if (x < 0 || x >= this._width || y < 0 || y >= this._height) { continue; }
 			result += (this._map[x][y] == 1 ? 1 : 0);
 		}
@@ -174,6 +211,10 @@ export default class Cellular extends Map {
 
 			// connect to a connected cell
 			let tunnelFn = (this._options.topology == 6 ? this._tunnelToConnected6 : this._tunnelToConnected);
+			if (this._wrapX) {
+				tunnelFn = (this._options.topology == 6 ?
+					this._tunnelToConnected6Wrapped : this._tunnelToConnectedWrapped);
+			}
 			tunnelFn.call(this, to, from, connected, notConnected, value, connectionCallback);
 
 			// now all of local is connected
@@ -206,7 +247,7 @@ export default class Cellular extends Map {
 				from = notConnected[keys[RNG.getUniformInt(0, keys.length - 1)]];
 				to = this._getClosest(from, connected);
 			}
-			d = (from[0] - to[0]) * (from[0] - to[0]) + (from[1] - to[1]) * (from[1] - to[1]);
+			d = this._distSq(from, to);
 			if (d < 64) { break; }
 		}
 		// console.log(">>> connected=" + to + " notConnected=" + from + " dist=" + d);
@@ -218,13 +259,35 @@ export default class Cellular extends Map {
 		let minDist = null;
 		for (let k in space) {
 			let p = space[k];
-			let d = (p[0] - point[0]) * (p[0] - point[0]) + (p[1] - point[1]) * (p[1] - point[1]);
+			let d = this._distSq(p, point);
 			if (minDist == null || d < minDist) {
 				minDist = d;
 				minPoint = p;
 			}
 		}
 		return minPoint as Point;
+	}
+
+	/**
+	 * Squared distance, honoring the horizontal wrap when enabled.
+	 */
+	_distSq(a: Point, b: Point) {
+		let dx = Math.abs(a[0] - b[0]);
+		if (this._wrapX) { dx = Math.min(dx, this._width - dx); }
+		let dy = a[1] - b[1];
+		return dx*dx + dy*dy;
+	}
+
+	/**
+	 * Shortest signed horizontal offset from x0 to x1 on the (possibly wrapped) axis.
+	 */
+	_shortestDelta(x0: number, x1: number) {
+		let d = x1 - x0;
+		if (this._wrapX && this._width > 0) {
+			d = mod(d + this._width/2, this._width) - this._width/2;
+			if (d === -this._width/2) { d = this._width/2; }
+		}
+		return d;
 	}
 
 	_findConnected(connected: PointMap, notConnected: PointMap,
@@ -251,6 +314,12 @@ export default class Cellular extends Map {
 				];
 			}
 
+			if (this._wrapX) {
+				for (let i = 0; i < tests.length; i++) {
+					tests[i][0] = mod(tests[i][0], this._width);
+				}
+			}
+
 			for (let i = 0; i < tests.length; i++) {
 				let key = this._pointKey(tests[i]);
 				if (connected[key] == null && this._freeSpace(tests[i][0], tests[i][1], value)) {
@@ -260,6 +329,19 @@ export default class Cellular extends Map {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Write a single tunnel cell, clamping the column into the map range.
+	 */
+	_tunnelCell(x: number, y: number, value: number,
+				connected: PointMap, notConnected: PointMap) {
+		if (this._wrapX) { x = mod(x, this._width); }
+		this._map[x][y] = value;
+		let p = [x, y] as Point;
+		let pkey = this._pointKey(p);
+		connected[pkey] = p;
+		delete notConnected[pkey];
 	}
 
 	_tunnelToConnected(to: Point, from: Point, 
@@ -347,6 +429,77 @@ export default class Cellular extends Map {
 		}
 
 		if (connectionCallback) { connectionCallback(from, to); }
+	}
+
+	/**
+	 * Horizontal wrap variant of _tunnelToConnected: the horizontal leg takes the
+	 * shorter way around the map (possibly across the seam) and every written
+	 * cell is kept inside the map.
+	 */
+	_tunnelToConnectedWrapped(to: Point, from: Point,
+							  connected: PointMap, notConnected: PointMap,
+							  value: number, connectionCallback?: ConnectionCallback) {
+		let x = from[0];
+		let steps = Math.abs(this._shortestDelta(from[0], to[0]));
+		let step = (this._shortestDelta(from[0], to[0]) >= 0 ? 1 : -1);
+		this._tunnelCell(x, from[1], value, connected, notConnected);
+		for (let k = 0; k < steps; k++) {
+			x = mod(x + step, this._width);
+			this._tunnelCell(x, from[1], value, connected, notConnected);
+		}
+		if (connectionCallback && steps > 0) {
+			connectionCallback(from, [x, from[1]]);
+		}
+
+		/* Vertical leg in the destination column (x is already its wrapped image). */
+		let y0 = Math.min(from[1], to[1]);
+		let y1 = Math.max(from[1], to[1]);
+		for (let yy = y0; yy < y1; yy++) {
+			this._tunnelCell(x, yy, value, connected, notConnected);
+		}
+		if (connectionCallback && y0 < y1) {
+			connectionCallback([x, y0], [x, y1]);
+		}
+	}
+
+	/**
+	 * Horizontal wrap variant of _tunnelToConnected6: walks a hex path along the
+	 * shorter horizontal direction, wrapping columns and keeping every dug cell
+	 * on the hex lattice and inside the map.
+	 */
+	_tunnelToConnected6Wrapped(to: Point, from: Point,
+							   connected: PointMap, notConnected: PointMap,
+							   value: number, connectionCallback?: ConnectionCallback) {
+		/* Axial hex coordinates: x = 2*u + v, y = v (v is the row). */
+		let targetX = from[0] + this._shortestDelta(from[0], to[0]);
+		let v0 = from[1];
+		let v1 = to[1];
+		let u0 = (from[0] - v0) / 2;
+		let u1 = (targetX - v1) / 2;
+
+		let u = u0;
+		let v = v0;
+		this._tunnelCell(2*u + v, v, value, connected, notConnected);
+
+		/* Diagonal moves first, then the remaining pure-horizontal run. */
+		while (v != v1) {
+			let vStep = (v1 > v ? 1 : -1);
+			let uStep = (u1 > u ? 0 : (u1 < u ? -1 : 0));
+			/* Moving down (v-1) allows u to increase; moving up allows u to decrease. */
+			if (vStep < 0) { uStep = (u1 > u ? 1 : 0); }
+			u += uStep;
+			v += vStep;
+			this._tunnelCell(2*u + v, v, value, connected, notConnected);
+		}
+		while (u != u1) {
+			u += (u1 > u ? 1 : -1);
+			this._tunnelCell(2*u + v, v, value, connected, notConnected);
+		}
+
+		if (connectionCallback) {
+			let end: Point = [mod(targetX, this._width), v];
+			connectionCallback(from, end);
+		}
 	}
 
 	_freeSpace(x: number, y: number, value: number) {

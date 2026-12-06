@@ -38,9 +38,12 @@ clean:
 test:
 	node tests/run.js
 
+test-wrap:
+	node scripts/wrap-test.js
+
 watch: all
 	while inotifywait -e MODIFY -r src; do make $^ ; done
 
-.PHONY: clean dot watch test
+.PHONY: clean dot watch test test-wrap
 
 .DELETE_ON_ERROR:

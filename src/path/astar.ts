@@ -1,4 +1,5 @@
 import Path, { ComputeCallback, PassableCallback, Options } from "./path.js";
+import { mod } from "../util.js";
 
 interface Item {
 	x: number;
@@ -31,6 +32,7 @@ export default class AStar extends Path {
 	 * @see ROT.Path#compute
 	 */
 	compute(fromX: number, fromY: number, callback: ComputeCallback) {
+		if (this._wrapX) { fromX = mod(fromX, this._width); }
 		this._todo = [];
 		this._done = {};
 		this._fromX = fromX;
@@ -91,20 +93,17 @@ export default class AStar extends Path {
 	}
 
 	_distance(x: number, y: number) {
+		let dx = Math.abs(this._deltaX(x, this._fromX));
+		let dy = Math.abs(y - this._fromY);
 		switch (this._options.topology) {
 			case 4:
-				return (Math.abs(x-this._fromX) + Math.abs(y-this._fromY));
-			break;
+				return dx + dy;
 
 			case 6:
-				let dx = Math.abs(x - this._fromX);
-				let dy = Math.abs(y - this._fromY);
 				return dy + Math.max(0, (dx-dy)/2);
-			break;
 
-			case 8: 
-				return Math.max(Math.abs(x-this._fromX), Math.abs(y-this._fromY));
-			break;
+			case 8:
+				return Math.max(dx, dy);
 		}
 	}
 }

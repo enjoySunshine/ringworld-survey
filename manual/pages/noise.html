@@ -1,5 +1,10 @@
 <h2>Noise generation</h2>
 
+<p>By default, <code>ROT.Noise.Simplex</code> samples an infinite plane. To sample a horizontally wrapping world, pass an options object:
+<code>new ROT.Noise.Simplex({wrapX: true, width: w, scale: s})</code> (or an explicit <code>period</code>) makes the x axis periodic with period
+<code>w / s</code>, so column <code>w-1</code> flows smoothly into column <code>0</code> while the vertical axis is unchanged. Omitting the options keeps
+the original, non-periodic behavior.</p>
+
 <div class="example">
 var w = 256;
 var h = 100;

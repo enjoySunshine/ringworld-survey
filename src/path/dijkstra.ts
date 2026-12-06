@@ -1,4 +1,5 @@
 import Path, { ComputeCallback, PassableCallback, Options } from "./path.js";
+import { mod } from "../util.js";
 
 interface Item {
 	x: number,
@@ -28,6 +29,7 @@ export default class Dijkstra extends Path {
 	 * @see ROT.Path#compute
 	 */
 	compute(fromX: number, fromY: number, callback: ComputeCallback) {
+		if (this._wrapX) { fromX = mod(fromX, this._width); }
 		let key = fromX+","+fromY;
 		if (!(key in this._computed)) { this._compute(fromX, fromY); }
 		if (!(key in this._computed)) { return; }

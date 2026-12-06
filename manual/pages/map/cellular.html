@@ -7,8 +7,10 @@ because it offers richer features and is more configurable.</p>
 <ul>
 	<li><code>born</code> &ndash; array of neighbor counts; when an empty cell has this number of neighbors, a new cell is born</li>
 	<li><code>survive</code> &ndash; array of neighbor counts; when an existing cell has this number of neighbors, it will survive into next iteration</li>
-	<li><code>topology</code> &ndash; how are neighbors defined: a cell can have four, six or eight neighbors. Six neighbors correspond to the "hex" layouting algorithm 
+	<li><code>topology</code> &ndash; how are neighbors defined: a cell can have four, six or eight neighbors. Six neighbors correspond to the "hex" layouting algorithm
 	of <a href="#display">ROT.Display</a>.</li>
+	<li><code>wrapX</code> &ndash; when true, the map wraps horizontally: column <code>0</code> and column <code>width-1</code> are neighbors, so evolution and
+	<code>connect</code> continue across the seam. The vertical axis is not wrapped. For <code>topology: 6</code> the width should be even.</li>
 </ul>
 
 <p>It is also possible to initialize/set values for the first generation of cells. Two methods are provided:</p>

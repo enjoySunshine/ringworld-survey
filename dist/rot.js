@@ -3654,8 +3654,8 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       return null;
     }
     /**
-     * Generates connectors beween rooms
-     * @returns {bool} success Was this attempt successfull?
+     * Generates connectors between rooms
+     * @returns {bool} success Was this attempt successful?
      */;
     _proto26._generateCorridors = function _generateCorridors() {
       var cnt = 0;
@@ -3911,6 +3911,22 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
     return Uniform;
   }(Dungeon);
   /**
+   * @param value Raw option value (boolean, numeric or object)
+   * @returns true when horizontal wrapping was requested
+   */
+  function wantsWrap(value) {
+    if (value === true) {
+      return true;
+    }
+    if (typeof value == "number") {
+      return value > 0;
+    }
+    if (value && typeof value == "object") {
+      return true;
+    }
+    return false;
+  }
+  /**
    * @class Cellular automaton map generator
    * @augments ROT.Map
    * @param {int} [width=ROT.DEFAULT_WIDTH]
@@ -3919,6 +3935,7 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
    * @param {int[]} [options.born] List of neighbor counts for a new cell to be born in empty space
    * @param {int[]} [options.survive] List of neighbor counts for an existing  cell to survive
    * @param {int} [options.topology] Topology 4 or 6 or 8
+   * @param {boolean} [options.wrapX] Wrap the map horizontally (east-west is a loop)
    */
   var Cellular = /*#__PURE__*/function (_Map3) {
     _inheritsLoose(Cellular, _Map3);
@@ -3928,10 +3945,17 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
         options = {};
       }
       _this14 = _Map3.call(this, width, height) || this;
+      _this14._wrapX = false;
       _this14._options = {
         born: [5, 6, 7, 8],
         survive: [4, 5, 6, 7, 8],
-        topology: 8
+        topology: 8,
+        wrapX: false,
+        wrap: false,
+        horizontalWrap: false,
+        wrapAround: false,
+        periodic: false,
+        torus: false
       };
       _this14.setOptions(options);
       _this14._dirs = DIRS[_this14._options.topology];
@@ -3957,8 +3981,12 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
      */;
     _proto27.setOptions = function setOptions(options) {
       Object.assign(this._options, options);
+      this._wrapX = wantsWrap(this._options.wrapX) || wantsWrap(this._options.wrap) || wantsWrap(this._options.horizontalWrap) || wantsWrap(this._options.wrapAround) || wantsWrap(this._options.periodic) || wantsWrap(this._options.torus);
     };
     _proto27.set = function set(x, y, value) {
+      if (this._wrapX) {
+        x = mod(x, this._width);
+      }
       this._map[x][y] = value;
     };
     _proto27.create = function create(callback) {
@@ -4009,6 +4037,9 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
         var dir = this._dirs[i];
         var x = cx + dir[0];
         var y = cy + dir[1];
+        if (this._wrapX) {
+          x = mod(x, this._width);
+        }
         if (x < 0 || x >= this._width || y < 0 || y >= this._height) {
           continue;
         }
@@ -4060,6 +4091,9 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
         this._findConnected(local, notConnected, [from], true, value);
         // connect to a connected cell
         var tunnelFn = this._options.topology == 6 ? this._tunnelToConnected6 : this._tunnelToConnected;
+        if (this._wrapX) {
+          tunnelFn = this._options.topology == 6 ? this._tunnelToConnected6Wrapped : this._tunnelToConnectedWrapped;
+        }
         tunnelFn.call(this, to, from, connected, notConnected, value, connectionCallback);
         // now all of local is connected
         for (var k in local) {
@@ -4091,7 +4125,7 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
           from = notConnected[_keys[RNG$1.getUniformInt(0, _keys.length - 1)]];
           to = this._getClosest(from, connected);
         }
-        d = (from[0] - to[0]) * (from[0] - to[0]) + (from[1] - to[1]) * (from[1] - to[1]);
+        d = this._distSq(from, to);
         if (d < 64) {
           break;
         }
@@ -4104,13 +4138,37 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       var minDist = null;
       for (var k in space) {
         var p = space[k];
-        var d = (p[0] - point[0]) * (p[0] - point[0]) + (p[1] - point[1]) * (p[1] - point[1]);
+        var d = this._distSq(p, point);
         if (minDist == null || d < minDist) {
           minDist = d;
           minPoint = p;
         }
       }
       return minPoint;
+    }
+    /**
+     * Squared distance, honoring the horizontal wrap when enabled.
+     */;
+    _proto27._distSq = function _distSq(a, b) {
+      var dx = Math.abs(a[0] - b[0]);
+      if (this._wrapX) {
+        dx = Math.min(dx, this._width - dx);
+      }
+      var dy = a[1] - b[1];
+      return dx * dx + dy * dy;
+    }
+    /**
+     * Shortest signed horizontal offset from x0 to x1 on the (possibly wrapped) axis.
+     */;
+    _proto27._shortestDelta = function _shortestDelta(x0, x1) {
+      var d = x1 - x0;
+      if (this._wrapX && this._width > 0) {
+        d = mod(d + this._width / 2, this._width) - this._width / 2;
+        if (d === -this._width / 2) {
+          d = this._width / 2;
+        }
+      }
+      return d;
     };
     _proto27._findConnected = function _findConnected(connected, notConnected, stack, keepNotConnected, value) {
       while (stack.length > 0) {
@@ -4121,17 +4179,35 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
         } else {
           tests = [[p[0] + 1, p[1]], [p[0] - 1, p[1]], [p[0], p[1] + 1], [p[0], p[1] - 1]];
         }
-        for (var i = 0; i < tests.length; i++) {
-          var key = this._pointKey(tests[i]);
-          if (connected[key] == null && this._freeSpace(tests[i][0], tests[i][1], value)) {
-            connected[key] = tests[i];
+        if (this._wrapX) {
+          for (var i = 0; i < tests.length; i++) {
+            tests[i][0] = mod(tests[i][0], this._width);
+          }
+        }
+        for (var _i4 = 0; _i4 < tests.length; _i4++) {
+          var key = this._pointKey(tests[_i4]);
+          if (connected[key] == null && this._freeSpace(tests[_i4][0], tests[_i4][1], value)) {
+            connected[key] = tests[_i4];
             if (!keepNotConnected) {
               delete notConnected[key];
             }
-            stack.push(tests[i]);
+            stack.push(tests[_i4]);
           }
         }
       }
+    }
+    /**
+     * Write a single tunnel cell, clamping the column into the map range.
+     */;
+    _proto27._tunnelCell = function _tunnelCell(x, y, value, connected, notConnected) {
+      if (this._wrapX) {
+        x = mod(x, this._width);
+      }
+      this._map[x][y] = value;
+      var p = [x, y];
+      var pkey = this._pointKey(p);
+      connected[pkey] = p;
+      delete notConnected[pkey];
     };
     _proto27._tunnelToConnected = function _tunnelToConnected(to, from, connected, notConnected, value, connectionCallback) {
       var a, b;
@@ -4212,6 +4288,69 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       }
       if (connectionCallback) {
         connectionCallback(from, to);
+      }
+    }
+    /**
+     * Horizontal wrap variant of _tunnelToConnected: the horizontal leg takes the
+     * shorter way around the map (possibly across the seam) and every written
+     * cell is kept inside the map.
+     */;
+    _proto27._tunnelToConnectedWrapped = function _tunnelToConnectedWrapped(to, from, connected, notConnected, value, connectionCallback) {
+      var x = from[0];
+      var steps = Math.abs(this._shortestDelta(from[0], to[0]));
+      var step = this._shortestDelta(from[0], to[0]) >= 0 ? 1 : -1;
+      this._tunnelCell(x, from[1], value, connected, notConnected);
+      for (var k = 0; k < steps; k++) {
+        x = mod(x + step, this._width);
+        this._tunnelCell(x, from[1], value, connected, notConnected);
+      }
+      if (connectionCallback && steps > 0) {
+        connectionCallback(from, [x, from[1]]);
+      }
+      /* Vertical leg in the destination column (x is already its wrapped image). */
+      var y0 = Math.min(from[1], to[1]);
+      var y1 = Math.max(from[1], to[1]);
+      for (var yy = y0; yy < y1; yy++) {
+        this._tunnelCell(x, yy, value, connected, notConnected);
+      }
+      if (connectionCallback && y0 < y1) {
+        connectionCallback([x, y0], [x, y1]);
+      }
+    }
+    /**
+     * Horizontal wrap variant of _tunnelToConnected6: walks a hex path along the
+     * shorter horizontal direction, wrapping columns and keeping every dug cell
+     * on the hex lattice and inside the map.
+     */;
+    _proto27._tunnelToConnected6Wrapped = function _tunnelToConnected6Wrapped(to, from, connected, notConnected, value, connectionCallback) {
+      /* Axial hex coordinates: x = 2*u + v, y = v (v is the row). */
+      var targetX = from[0] + this._shortestDelta(from[0], to[0]);
+      var v0 = from[1];
+      var v1 = to[1];
+      var u0 = (from[0] - v0) / 2;
+      var u1 = (targetX - v1) / 2;
+      var u = u0;
+      var v = v0;
+      this._tunnelCell(2 * u + v, v, value, connected, notConnected);
+      /* Diagonal moves first, then the remaining pure-horizontal run. */
+      while (v != v1) {
+        var vStep = v1 > v ? 1 : -1;
+        var uStep = u1 > u ? 0 : u1 < u ? -1 : 0;
+        /* Moving down (v-1) allows u to increase; moving up allows u to decrease. */
+        if (vStep < 0) {
+          uStep = u1 > u ? 1 : 0;
+        }
+        u += uStep;
+        v += vStep;
+        this._tunnelCell(2 * u + v, v, value, connected, notConnected);
+      }
+      while (u != u1) {
+        u += u1 > u ? 1 : -1;
+        this._tunnelCell(2 * u + v, v, value, connected, notConnected);
+      }
+      if (connectionCallback) {
+        var end = [mod(targetX, this._width), v];
+        connectionCallback(from, end);
       }
     };
     _proto27._freeSpace = function _freeSpace(x, y, value) {
@@ -4296,7 +4435,7 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
           featureAttempts++;
           if (this._tryFeature(x, y, dir[0], dir[1])) {
             /* feature added */
-            //if (this._rooms.length + this._corridors.length == 2) { this._rooms[0].addDoor(x, y); } /* first room oficially has doors */
+            //if (this._rooms.length + this._corridors.length == 2) { this._rooms[0].addDoor(x, y); } /* first room officially has doors */
             this._removeSurroundingWalls(x, y);
             this._removeSurroundingWalls(x - dir[0], y - dir[1]);
             break;
@@ -4495,20 +4634,20 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       var j;
       for (j = 1; j + 3 < this._height; j += 2) {
         /* one row */
-        for (var _i4 = 0; _i4 < w; _i4++) {
+        for (var _i5 = 0; _i5 < w; _i5++) {
           /* cell coords (will be always empty) */
-          var x = 2 * _i4 + 1;
+          var x = 2 * _i5 + 1;
           var y = j;
           map[x][y] = 0;
           /* right connection */
-          if (_i4 != L[_i4 + 1] && RNG$1.getUniform() > rand) {
-            addToList(_i4, L, R);
+          if (_i5 != L[_i5 + 1] && RNG$1.getUniform() > rand) {
+            addToList(_i5, L, R);
             map[x + 1][y] = 0;
           }
           /* bottom connection */
-          if (_i4 != L[_i4] && RNG$1.getUniform() > rand) {
+          if (_i5 != L[_i5] && RNG$1.getUniform() > rand) {
             /* remove connection */
-            removeFromList(_i4, L, R);
+            removeFromList(_i5, L, R);
           } else {
             /* create connection */
             map[x][y + 1] = 0;
@@ -4516,22 +4655,22 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
         }
       }
       /* last row */
-      for (var _i5 = 0; _i5 < w; _i5++) {
+      for (var _i6 = 0; _i6 < w; _i6++) {
         /* cell coords (will be always empty) */
-        var _x2 = 2 * _i5 + 1;
+        var _x2 = 2 * _i6 + 1;
         var _y2 = j;
         map[_x2][_y2] = 0;
         /* right connection */
-        if (_i5 != L[_i5 + 1] && (_i5 == L[_i5] || RNG$1.getUniform() > rand)) {
+        if (_i6 != L[_i6 + 1] && (_i6 == L[_i6] || RNG$1.getUniform() > rand)) {
           /* dig right also if the cell is separated, so it gets connected to the rest of maze */
-          addToList(_i5, L, R);
+          addToList(_i6, L, R);
           map[_x2 + 1][_y2] = 0;
         }
-        removeFromList(_i5, L, R);
+        removeFromList(_i6, L, R);
       }
-      for (var _i6 = 0; _i6 < this._width; _i6++) {
+      for (var _i7 = 0; _i7 < this._width; _i7++) {
         for (var _j = 0; _j < this._height; _j++) {
-          callback(_i6, _j, map[_i6][_j]);
+          callback(_i7, _j, map[_i7][_j]);
         }
       }
       return this;
@@ -4565,9 +4704,9 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       }
       this._stack = [[1, 1, w - 2, h - 2]];
       this._process();
-      for (var _i7 = 0; _i7 < w; _i7++) {
+      for (var _i8 = 0; _i8 < w; _i8++) {
         for (var _j2 = 0; _j2 < h; _j2++) {
-          callback(_i7, _j2, this._map[_i7][_j2]);
+          callback(_i8, _j2, this._map[_i8][_j2]);
         }
       }
       this._map = [];
@@ -4605,15 +4744,15 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       var walls = [];
       var w = [];
       walls.push(w); /* left part */
-      for (var _i8 = room[0]; _i8 < x; _i8++) {
-        this._map[_i8][y] = 1;
-        if (_i8 % 2) w.push([_i8, y]);
+      for (var _i9 = room[0]; _i9 < x; _i9++) {
+        this._map[_i9][y] = 1;
+        if (_i9 % 2) w.push([_i9, y]);
       }
       w = [];
       walls.push(w); /* right part */
-      for (var _i9 = x + 1; _i9 <= room[2]; _i9++) {
-        this._map[_i9][y] = 1;
-        if (_i9 % 2) w.push([_i9, y]);
+      for (var _i10 = x + 1; _i10 <= room[2]; _i10++) {
+        this._map[_i10][y] = 1;
+        if (_i10 % 2) w.push([_i10, y]);
       }
       w = [];
       walls.push(w); /* top part */
@@ -4628,8 +4767,8 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
         if (_j4 % 2) w.push([x, _j4]);
       }
       var solid = RNG$1.getItem(walls);
-      for (var _i10 = 0; _i10 < walls.length; _i10++) {
-        var _w = walls[_i10];
+      for (var _i11 = 0; _i11 < walls.length; _i11++) {
+        var _w = walls[_i11];
         if (_w == solid) {
           continue;
         }
@@ -4702,9 +4841,9 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
           } while (!blocked);
         }
       } while (done + 1 < width * height / 4);
-      for (var _i11 = 0; _i11 < this._width; _i11++) {
+      for (var _i12 = 0; _i12 < this._width; _i12++) {
         for (var j = 0; j < this._height; j++) {
-          callback(_i11, j, map[_i11][j]);
+          callback(_i12, j, map[_i12][j]);
         }
       }
       this._map = [];
@@ -4751,7 +4890,7 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
     return IceyMaze;
   }(Map);
   /**
-   * Dungeon generator which uses the "orginal" Rogue dungeon generation algorithm. See https://github.com/Davidslv/rogue-like/blob/master/docs/references/Mark_Damon_Hughes/07_Roguelike_Dungeon_Generation.md
+   * Dungeon generator which uses the "original" Rogue dungeon generation algorithm. See https://github.com/Davidslv/rogue-like/blob/master/docs/references/Mark_Damon_Hughes/07_Roguelike_Dungeon_Generation.md
    * @author hyakugei
    */
   var Rogue = /*#__PURE__*/function (_Map7) {
@@ -5119,6 +5258,10 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
   var Noise = function Noise() {};
   var F2 = 0.5 * (Math.sqrt(3) - 1);
   var G2 = (3 - Math.sqrt(3)) / 6;
+  var F3 = 1 / 3;
+  var G3 = 1 / 6;
+  /* 12 gradients used by the 3D simplex implementation (Ken Perlin / Stefan Gustavson) */
+  var GRAD3 = [[1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0], [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1], [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1]];
   /**
    * A simple 2d implementation of simplex noise by Ondrej Zara
    *
@@ -5126,34 +5269,121 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
    * Which is based on example code by Stefan Gustavson (stegu@itn.liu.se).
    * With Optimisations by Peter Eastman (peastman@drizzle.stanford.edu).
    * Better rank ordering method by Stefan Gustavson in 2012.
+   *
+   * Optionally, the generator can be made periodic along its horizontal axis:
+   * x coordinates then live on a circle whose circumference (in noise-space
+   * units) is the supplied period. This makes maps wrap around seamlessly in
+   * the east-west direction while leaving the vertical axis unchanged.
    */
   var Simplex = /*#__PURE__*/function (_Noise) {
     _inheritsLoose(Simplex, _Noise);
     /**
-     * @param gradients Random gradients
+     * @param gradients Random gradients (or an options object)
+     * @param options Options, when the first argument is a gradient count
      */
-    function Simplex(gradients) {
+    function Simplex(gradients, options) {
       var _this19;
       if (gradients === void 0) {
         gradients = 256;
       }
+      if (options === void 0) {
+        options = {};
+      }
       _this19 = _Noise.call(this) || this;
+      var opts;
+      var gradientCount;
+      if (typeof gradients == "number") {
+        opts = options;
+        gradientCount = gradients;
+      } else {
+        opts = gradients || {};
+        gradientCount = typeof opts.gradients == "number" ? opts.gradients : 256;
+      }
       _this19._gradients = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
       var permutations = [];
-      for (var i = 0; i < gradients; i++) {
+      for (var i = 0; i < gradientCount; i++) {
         permutations.push(i);
       }
       permutations = RNG$1.shuffle(permutations);
       _this19._perms = [];
       _this19._indexes = [];
-      for (var _i12 = 0; _i12 < 2 * gradients; _i12++) {
-        _this19._perms.push(permutations[_i12 % gradients]);
-        _this19._indexes.push(_this19._perms[_i12] % _this19._gradients.length);
+      for (var _i13 = 0; _i13 < 2 * gradientCount; _i13++) {
+        _this19._perms.push(permutations[_i13 % gradientCount]);
+        _this19._indexes.push(_this19._perms[_i13] % _this19._gradients.length);
       }
+      _this19._wrapPeriod = null;
+      _this19._wrapRadius = 0;
+      _this19._setupWrap(opts);
       return _this19;
     }
     var _proto33 = Simplex.prototype;
+    _proto33._setupWrap = function _setupWrap(options) {
+      var _a, _b;
+      var flags = [options.wrap, options.wrapX, options.horizontalWrap, options.periodic, options.torus];
+      var flag;
+      var explicit = false;
+      for (var i = 0; i < flags.length; i++) {
+        if (flags[i] !== undefined) {
+          flag = flags[i];
+          explicit = true;
+          if (flag !== false && flag !== null && flag !== 0) {
+            break;
+          }
+        }
+      }
+      var period = options.period;
+      var width = options.width;
+      var scale = options.scale;
+      var enabled;
+      if (typeof flag == "number") {
+        period = period !== null && period !== void 0 ? period : flag;
+        enabled = true;
+      } else if (flag && typeof flag == "object") {
+        var cfg = flag;
+        period = period !== null && period !== void 0 ? period : cfg.period;
+        width = (_a = cfg.width) !== null && _a !== void 0 ? _a : width;
+        scale = (_b = cfg.scale) !== null && _b !== void 0 ? _b : scale;
+        enabled = true;
+      } else if (explicit) {
+        enabled = flag === true;
+      } else {
+        /* No flag at all: a period (or width) is the opt-in signal. */
+        enabled = period !== undefined || width !== undefined;
+      }
+      if (!enabled) {
+        return;
+      }
+      if (period === undefined && width !== undefined) {
+        period = width / (scale !== undefined && scale > 0 ? scale : 1);
+      }
+      if (period !== undefined && isFinite(period) && period > 0) {
+        this._wrapPeriod = period;
+        this._wrapRadius = period / (2 * Math.PI);
+      }
+    }
+    /**
+     * Set (or clear) the horizontal period, in noise-space units.
+     * Passing a non-positive or non-finite value disables wrapping.
+     * @param period
+     */;
+    _proto33.setPeriod = function setPeriod(period) {
+      if (isFinite(period) && period > 0) {
+        this._wrapPeriod = period;
+        this._wrapRadius = period / (2 * Math.PI);
+      } else {
+        this._wrapPeriod = null;
+        this._wrapRadius = 0;
+      }
+      return this;
+    }
+    /** Enable horizontal wrapping. Alias of setPeriod. */;
+    _proto33.setWrapX = function setWrapX(period) {
+      return this.setPeriod(period);
+    };
     _proto33.get = function get(xin, yin) {
+      if (this._wrapPeriod !== null) {
+        return this._getWrapped(xin, yin);
+      }
       var perms = this._perms;
       var indexes = this._indexes;
       var count = perms.length / 2;
@@ -5216,13 +5446,149 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       // Add contributions from each corner to get the final noise value.
       // The result is scaled to return values in the interval [-1,1].
       return 70 * (n0 + n1 + n2);
+    }
+    /**
+     * Periodic horizontal sampling: x is mapped onto a circle (radius is the
+     * period divided by 2*pi), so x and x+period yield the same angle and thus
+     * the same value. The vertical coordinate is used unchanged.
+     */;
+    _proto33._getWrapped = function _getWrapped(xin, yin) {
+      var period = this._wrapPeriod;
+      var x = mod(xin, period);
+      var theta = 2 * Math.PI * x / period;
+      var r = this._wrapRadius;
+      return this._get3D(r * Math.cos(theta), r * Math.sin(theta), yin);
+    };
+    _proto33._gradient3 = function _gradient3(i, j, k, count) {
+      var perms = this._perms;
+      var indexes = this._indexes;
+      var jk = mod(j + perms[mod(k, count)], count);
+      var gi = indexes[mod(i + perms[jk], count)];
+      return GRAD3[gi % GRAD3.length];
+    }
+    /**
+     * Standard 3D simplex noise, sharing the permutation table of this instance.
+     */;
+    _proto33._get3D = function _get3D(x, y, z) {
+      var count = this._perms.length / 2;
+      var s = (x + y + z) * F3;
+      var i = Math.floor(x + s);
+      var j = Math.floor(y + s);
+      var k = Math.floor(z + s);
+      var t = (i + j + k) * G3;
+      var X0 = i - t;
+      var Y0 = j - t;
+      var Z0 = k - t;
+      var x0 = x - X0;
+      var y0 = y - Y0;
+      var z0 = z - Z0;
+      var i1, j1, k1, i2, j2, k2;
+      if (x0 >= y0) {
+        if (y0 >= z0) {
+          i1 = 1;
+          j1 = 0;
+          k1 = 0;
+          i2 = 1;
+          j2 = 1;
+          k2 = 0;
+        } else if (x0 >= z0) {
+          i1 = 1;
+          j1 = 0;
+          k1 = 0;
+          i2 = 1;
+          j2 = 0;
+          k2 = 1;
+        } else {
+          i1 = 0;
+          j1 = 0;
+          k1 = 1;
+          i2 = 1;
+          j2 = 0;
+          k2 = 1;
+        }
+      } else {
+        if (y0 < z0) {
+          i1 = 0;
+          j1 = 0;
+          k1 = 1;
+          i2 = 0;
+          j2 = 1;
+          k2 = 1;
+        } else if (x0 < z0) {
+          i1 = 0;
+          j1 = 1;
+          k1 = 0;
+          i2 = 0;
+          j2 = 1;
+          k2 = 1;
+        } else {
+          i1 = 0;
+          j1 = 1;
+          k1 = 0;
+          i2 = 1;
+          j2 = 1;
+          k2 = 0;
+        }
+      }
+      var x1 = x0 - i1 + G3;
+      var y1 = y0 - j1 + G3;
+      var z1 = z0 - k1 + G3;
+      var x2 = x0 - i2 + 2 * G3;
+      var y2 = y0 - j2 + 2 * G3;
+      var z2 = z0 - k2 + 2 * G3;
+      var x3 = x0 - 1 + 3 * G3;
+      var y3 = y0 - 1 + 3 * G3;
+      var z3 = z0 - 1 + 3 * G3;
+      var n0 = 0,
+        n1 = 0,
+        n2 = 0,
+        n3 = 0;
+      var tt, grad;
+      tt = 0.6 - x0 * x0 - y0 * y0 - z0 * z0;
+      if (tt >= 0) {
+        tt *= tt;
+        grad = this._gradient3(i, j, k, count);
+        n0 = tt * tt * (grad[0] * x0 + grad[1] * y0 + grad[2] * z0);
+      }
+      tt = 0.6 - x1 * x1 - y1 * y1 - z1 * z1;
+      if (tt >= 0) {
+        tt *= tt;
+        grad = this._gradient3(i + i1, j + j1, k + k1, count);
+        n1 = tt * tt * (grad[0] * x1 + grad[1] * y1 + grad[2] * z1);
+      }
+      tt = 0.6 - x2 * x2 - y2 * y2 - z2 * z2;
+      if (tt >= 0) {
+        tt *= tt;
+        grad = this._gradient3(i + i2, j + j2, k + k2, count);
+        n2 = tt * tt * (grad[0] * x2 + grad[1] * y2 + grad[2] * z2);
+      }
+      tt = 0.6 - x3 * x3 - y3 * y3 - z3 * z3;
+      if (tt >= 0) {
+        tt *= tt;
+        grad = this._gradient3(i + 1, j + 1, k + 1, count);
+        n3 = tt * tt * (grad[0] * x3 + grad[1] * y3 + grad[2] * z3);
+      }
+      /* Keep the same [-1, 1] contract as the 2D implementation. */
+      var result = 32 * (n0 + n1 + n2 + n3);
+      return result < -1 ? -1 : result > 1 ? 1 : result;
     };
     return Simplex;
   }(Noise);
   var index$1 = {
     Simplex: Simplex
   };
-
+  function truthyWrap(value) {
+    if (value === true || value === "1" || value === "true") {
+      return true;
+    }
+    if (typeof value == "number") {
+      return value > 0;
+    }
+    if (value && typeof value == "object") {
+      return value.wrap !== false && value.wrapX !== false;
+    }
+    return false;
+  }
   /**
    * @class Abstract pathfinder
    * @param {int} toX Target X coord
@@ -5230,37 +5596,116 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
    * @param {function} passableCallback Callback to determine map passability
    * @param {object} [options]
    * @param {int} [options.topology=8]
+   * @param {boolean} [options.wrapX] Wrap the horizontal axis; requires options.width
    */
   var Path = /*#__PURE__*/function () {
     function Path(toX, toY, passableCallback, options) {
       if (options === void 0) {
         options = {};
       }
+      this._wrapX = false;
+      this._width = 0;
+      this._rawOptions = {};
       this._toX = toX;
       this._toY = toY;
       this._passableCallback = passableCallback;
+      this._rawOptions = options;
       this._options = Object.assign({
-        topology: 8
+        topology: 8,
+        wrapX: false,
+        wrap: false,
+        horizontalWrap: false,
+        wrapAround: false,
+        periodic: false,
+        torus: false,
+        width: 0
       }, options);
       this._dirs = DIRS[this._options.topology];
       if (this._options.topology == 8) {
         /* reorder dirs for more aesthetic result (vertical/horizontal first) */
         this._dirs = [this._dirs[0], this._dirs[2], this._dirs[4], this._dirs[6], this._dirs[1], this._dirs[3], this._dirs[5], this._dirs[7]];
       }
+      this._setupWrap();
+      if (this._wrapX) {
+        this._toX = mod(this._toX, this._width);
+      }
     }
     var _proto34 = Path.prototype;
+    _proto34._setupWrap = function _setupWrap() {
+      var _a, _b, _c;
+      var names = ["wrapX", "wrap", "horizontalWrap", "wrapAround", "periodic", "torus"];
+      /* Only user-provided values count as flags. */
+      var flags = [];
+      var flagSeen = false;
+      for (var i = 0; i < names.length; i++) {
+        var name = names[i];
+        if (Object.prototype.hasOwnProperty.call(this._rawOptions, name)) {
+          flags.push(this._rawOptions[name]);
+          flagSeen = true;
+        }
+      }
+      var width;
+      var raw = this._rawOptions;
+      if (((_a = raw.width) !== null && _a !== void 0 ? _a : 0) > 0) {
+        width = raw.width;
+      }
+      if (width === undefined && ((_b = raw.mapWidth) !== null && _b !== void 0 ? _b : 0) > 0) {
+        width = raw.mapWidth;
+      }
+      if (width === undefined && ((_c = raw.period) !== null && _c !== void 0 ? _c : 0) > 0) {
+        width = raw.period;
+      }
+      /* A config object may carry the width itself. */
+      for (var _i14 = 0; _i14 < flags.length; _i14++) {
+        var flag = flags[_i14];
+        if (flag && typeof flag == "object") {
+          var cfg = flag;
+          width = width || cfg.width || cfg.mapWidth || cfg.period;
+        } else if (typeof flag == "number" && flag > 0) {
+          width = width || flag;
+        }
+      }
+      if (width === undefined || !(width > 0)) {
+        return;
+      }
+      this._width = width;
+      /* Providing only a width/period is an opt-in signal (as for noise). */
+      var enabled = !flagSeen;
+      for (var _i15 = 0; _i15 < flags.length; _i15++) {
+        if (truthyWrap(flags[_i15])) {
+          enabled = true;
+        }
+      }
+      this._wrapX = enabled;
+    };
     _proto34._getNeighbors = function _getNeighbors(cx, cy) {
       var result = [];
       for (var i = 0; i < this._dirs.length; i++) {
         var dir = this._dirs[i];
         var x = cx + dir[0];
         var y = cy + dir[1];
+        if (this._wrapX) {
+          x = mod(x, this._width);
+        }
         if (!this._passableCallback(x, y)) {
           continue;
         }
         result.push([x, y]);
       }
       return result;
+    }
+    /**
+     * Signed horizontal offset with the closer of the two ways around the map.
+     */;
+    _proto34._deltaX = function _deltaX(x, y) {
+      var d = x - y;
+      if (this._wrapX) {
+        d = mod(d + this._width / 2, this._width) - this._width / 2;
+        if (d === -this._width / 2) {
+          d = this._width / 2;
+        }
+      }
+      return d;
     };
     return Path;
   }();
@@ -5285,6 +5730,9 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
      */
     var _proto35 = Dijkstra.prototype;
     _proto35.compute = function compute(fromX, fromY, callback) {
+      if (this._wrapX) {
+        fromX = mod(fromX, this._width);
+      }
       var key = fromX + "," + fromY;
       if (!(key in this._computed)) {
         this._compute(fromX, fromY);
@@ -5354,6 +5802,9 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
      */
     var _proto36 = AStar.prototype;
     _proto36.compute = function compute(fromX, fromY, callback) {
+      if (this._wrapX) {
+        fromX = mod(fromX, this._width);
+      }
       this._todo = [];
       this._done = {};
       this._fromX = fromX;
@@ -5412,15 +5863,15 @@ function _setPrototypeOf(o, p) { _setPrototypeOf = Object.setPrototypeOf ? Objec
       this._todo.push(obj);
     };
     _proto36._distance = function _distance(x, y) {
+      var dx = Math.abs(this._deltaX(x, this._fromX));
+      var dy = Math.abs(y - this._fromY);
       switch (this._options.topology) {
         case 4:
-          return Math.abs(x - this._fromX) + Math.abs(y - this._fromY);
+          return dx + dy;
         case 6:
-          var dx = Math.abs(x - this._fromX);
-          var dy = Math.abs(y - this._fromY);
           return dy + Math.max(0, (dx - dy) / 2);
         case 8:
-          return Math.max(Math.abs(x - this._fromX), Math.abs(y - this._fromY));
+          return Math.max(dx, dy);
       }
     };
     return AStar;
